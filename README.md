@@ -30,10 +30,10 @@ Use a dedicated checkout. Pi can read and change **everything in the current dir
 
 With the 1Password CLI and desktop integration enabled, **export a reference on the host and use a placeholder in the sandbox.** Both variable names come from the service ID, not the 1Password item title. Uppercase the ID and keep any underscores:
 
-| Service ID | Host: `OP_<SERVICE>_REF` | Sandbox: `SBX_<SERVICE>` |
-| --- | --- | --- |
-| `new_relic` | `OP_NEW_RELIC_REF` | `SBX_NEW_RELIC` |
-| `github` | `OP_GITHUB_REF` | `SBX_GITHUB` |
+| Service ID  | Host: `OP_<SERVICE>_REF` | Sandbox: `SBX_<SERVICE>` |
+| ----------- | ------------------------ | ------------------------ |
+| `new_relic` | `OP_NEW_RELIC_REF`       | `SBX_NEW_RELIC`          |
+| `github`    | `OP_GITHUB_REF`          | `SBX_GITHUB`             |
 
 ### Example: New Relic (already configured)
 
@@ -41,7 +41,7 @@ With the 1Password CLI and desktop integration enabled, **export a reference on 
 2. **On the host**, export the copied `op://` reference, never the key itself. Launch Pi from the same terminal. No reinstall is needed.
 
    ```sh
-   export OP_NEW_RELIC_REF='op://Example/New Relic API Key/credential'
+   export OP_NEW_RELIC_REF='op://Employee/New Relic API Key/credential'
    pi-sbx
    ```
 
@@ -90,13 +90,13 @@ cp -n config/apis.yaml ~/.config/pi-sbx/
 
 Each file replaces the matching installed file in full, not just the fields you edit. Overrides must be regular files owned by you and not writable by others. They're validated on install and every launch. Launch a new sandbox to apply changes. Reinstalling won't overwrite them.
 
-| File | Customize |
-| --- | --- |
-| `providers.yaml` | Set `copilot_host` to `api.business.githubcopilot.com` or `api.enterprise.githubcopilot.com` for those plans. Keep account-specific model settings here. |
-| `network.yaml` | Exact approved HTTPS hostnames, including MCP and SSO. |
-| `mcp.yaml` | Map each optional server ID to the same hostname approved in the network file. |
-| `apis.yaml` | Direct API service IDs and hostnames. Only enabled when a secret reference is present. |
-| `secrets.yaml` | Optional default 1Password references, never raw secrets. An exported reference takes precedence. |
+| File                | Customize                                                                                                                                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `providers.yaml`    | Set `copilot_host` to `api.business.githubcopilot.com` or `api.enterprise.githubcopilot.com` for those plans. Keep account-specific model settings here.                                                    |
+| `network.yaml`      | Exact approved HTTPS hostnames, including MCP and SSO.                                                                                                                                                      |
+| `mcp.yaml`          | Map each optional server ID to the same hostname approved in the network file.                                                                                                                              |
+| `apis.yaml`         | Direct API service IDs and hostnames. Only enabled when a secret reference is present.                                                                                                                      |
+| `secrets.yaml`      | Optional default 1Password references, never raw secrets. An exported reference takes precedence.                                                                                                           |
 | `certificates.yaml` | For a private CA, set `directory` to a trusted directory under `/opt` and `bundle` to the public PEM filename. Leave `include` null unless you need a trusted, secret-free shell file sourced in the guest. |
 
 ## Git and GitHub
@@ -137,15 +137,15 @@ If sign-in requires another SSO hostname, verify it first, then relaunch with `p
 
 `make install` installs the launcher. It doesn't change your workstation's sbx policy or sign you into services. If setup or launch fails, check the following:
 
-| Symptom | What to check on the host |
-| --- | --- |
-| Installation fails or `pi-sbx` isn't found | Install Git, `make`, `uv` and Node.js 22+. Include `~/.local/bin` in `PATH`. |
-| Kit validation or loading fails | Use a version of sbx that supports local v2 mixins with the shell agent (tested on 0.48.0). If local kits are disabled, contact your administrator. |
-| sbx isn't ready | Install the standalone `sbx` CLI, run `sbx login` and check `sbx policy ls --wide`. Only on a new, uninitialized setup, run `sbx policy init deny-all`. This affects all sandboxes. Don't reset an existing policy. |
-| Startup reports unexpected access | Disable clipboard image paste and proxy exceptions. Check `sbx secret ls --global --quiet`; only `github` and `copilot` are accepted globally. |
-| Copilot login fails | Run `/login github-copilot` in host Pi (`~/.pi/agent/bin/pi`), then relaunch. |
-| Missing MCP server or unexpected URL | Check `mcpServers` in `~/.pi/agent/mcp.json`. Configured HTTPS URLs must match the hostnames in the active `mcp.yaml`. Include `github` if using `OP_GITHUB_REF`. |
-| Missing custom certificates | Check your host `certificates.yaml` and verify the listed files exist. |
-| `verify ref failed` | Enable 1Password CLI desktop integration and check `op whoami`. Verify the vault, item and field. If titles are duplicated, use the item ID instead of the title. |
-| Network request blocked | Check `sbx policy log`. Review the destination before changing your host `network.yaml` and relaunching. |
-| Interrupted session left a sandbox running | Run `sbx ls`, confirm the name printed at launch, then remove only that sandbox with `sbx rm --force NAME`. |
+| Symptom                                    | What to check on the host                                                                                                                                                                                           |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Installation fails or `pi-sbx` isn't found | Install Git, `make`, `uv` and Node.js 22+. Include `~/.local/bin` in `PATH`.                                                                                                                                        |
+| Kit validation or loading fails            | Use a version of sbx that supports local v2 mixins with the shell agent (tested on 0.48.0). If local kits are disabled, contact your administrator.                                                                 |
+| sbx isn't ready                            | Install the standalone `sbx` CLI, run `sbx login` and check `sbx policy ls --wide`. Only on a new, uninitialized setup, run `sbx policy init deny-all`. This affects all sandboxes. Don't reset an existing policy. |
+| Startup reports unexpected access          | Disable clipboard image paste and proxy exceptions. Check `sbx secret ls --global --quiet`; only `github` and `copilot` are accepted globally.                                                                      |
+| Copilot login fails                        | Run `/login github-copilot` in host Pi (`~/.pi/agent/bin/pi`), then relaunch.                                                                                                                                       |
+| Missing MCP server or unexpected URL       | Check `mcpServers` in `~/.pi/agent/mcp.json`. Configured HTTPS URLs must match the hostnames in the active `mcp.yaml`. Include `github` if using `OP_GITHUB_REF`.                                                   |
+| Missing custom certificates                | Check your host `certificates.yaml` and verify the listed files exist.                                                                                                                                              |
+| `verify ref failed`                        | Enable 1Password CLI desktop integration and check `op whoami`. Verify the vault, item and field. If titles are duplicated, use the item ID instead of the title.                                                   |
+| Network request blocked                    | Check `sbx policy log`. Review the destination before changing your host `network.yaml` and relaunching.                                                                                                            |
+| Interrupted session left a sandbox running | Run `sbx ls`, confirm the name printed at launch, then remove only that sandbox with `sbx rm --force NAME`.                                                                                                         |
