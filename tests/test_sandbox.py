@@ -121,6 +121,41 @@ class Harness(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'mcpServers.github.url'):
             config(self.root, {'github': 'op://vault/item/key'})
 
+    def test_host_aws_gateway(self):
+        gateway = s['aws_gateway']
+        calls = []
+        files = {'mcp.json': {'mcpServers': {}}}
+        with patch.dict(gateway.__wrapped__.__globals__, sbx=lambda *a: calls.append(a)), \
+                patch('shutil.which', return_value='/bin/uvx'):
+            with self.assertRaises(ValueError):
+                with gateway('pi-test', 'dev,--skip-auth', files):
+                    self.fail()
+            with self.assertRaises(RuntimeError):
+                with gateway('pi-test', 'dev', files):
+                    s['create_sandbox']('pi-test', '/work', 'placeholder', {}, aws=True)
+                    raise RuntimeError('launch failed')
+        add, create, cleanup = calls
+        self.assertEqual(add[:3], ('mcp', 'add', 'pi-test'))
+        self.assertIn('--profile,dev,', add[-1])
+        self.assertNotIn('--read-only', add[-1])
+        self.assertEqual(create[create.index('--static-mcp') + 1], 'pi-test')
+        self.assertNotIn('dev', json.dumps(files))
+        self.assertEqual(files['mcp.json']['mcpServers']['aws-mcp']['url'],
+                         'http://mcp-gateway.docker.internal/mcp')
+        self.assertEqual(cleanup, ('mcp', 'rm', '--force', 'pi-test'))
+
+    def test_aws_profile_selection(self):
+        parse = s['parse_args']
+        with patch.dict('os.environ', {}, clear=True):
+            self.assertEqual(parse(['--aws']).aws_profile, 'default')
+        with patch.dict('os.environ', {'AWS_DEFAULT_PROFILE': 'team'}, clear=True):
+            self.assertEqual(parse(['--aws']).aws_profile, 'team')
+        with patch.dict('os.environ', {'AWS_PROFILE': 'dev', 'AWS_DEFAULT_PROFILE': 'team'}):
+            self.assertIsNone(parse([]).aws_profile)
+            self.assertEqual(parse(['--aws']).aws_profile, 'dev')
+            self.assertEqual(parse(['--aws-profile', 'other']).aws_profile, 'other')
+            self.assertEqual(parse(['--aws-profile', 'other', '--aws-api']).aws_profile, 'other')
+
     def test_launch_pi_and_cleanup(self):
         main = s['main']
         calls = []

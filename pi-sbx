@@ -1,6 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """Launch Pi in a fresh sbx sandbox from the project root."""
 import argparse
+from contextlib import contextmanager
+import shutil
 import fnmatch
 import hashlib
 import shlex
@@ -350,7 +352,31 @@ def configure_copilot(name, settings):
     return ids
 
 
-def create_sandbox(name, mount, copilot, refs):
+@contextmanager
+def aws_gateway(name, profile, files):
+    if profile is None:
+        yield
+        return
+    require(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.@-]*', profile), 'Invalid AWS profile name')
+    servers = files['mcp.json']['mcpServers']
+    require(not {'aws_mcp', 'aws-mcp', 'aws_api', 'aws_knowledge'}.intersection(servers),
+            'Conflicting AWS MCP server already configured')
+    uvx = shutil.which('uvx')
+    require(uvx and Path(uvx).is_absolute(), 'Install uvx on the host for AWS MCP')
+    # Docker runs this fixed stdio backend on the host, never in the workspace.
+    args = ['mcp-proxy-for-aws-cli@2.0.1', 'https://aws-mcp.eu-west-2.api.aws/mcp',
+            '--profile', profile, '--disable-telemetry', '--metadata', 'AWS_REGION=eu-west-2']
+    print(f'AWS MCP: host profile {profile}. All sandbox processes can use IAM-permitted operations, including writes.', flush=True)
+    sbx('mcp', 'add', name, '--command', uvx, '--dir', '/', '--args', ','.join(args))
+    try:
+        servers['aws-mcp'] = {'url': 'http://mcp-gateway.docker.internal/mcp',
+                              'description': 'AWS MCP via host profile (London); IAM permissions apply.'}
+        yield
+    finally:
+        sbx('mcp', 'rm', '--force', name)
+
+
+def create_sandbox(name, mount, copilot, refs, aws=False):
     # set-custom updates the proxy, not the environment inherited by sbx exec.
     placeholders = {k: 'pi-proxy-' + secrets.token_hex(24) for k in refs}
     env = ['--env', 'COPILOT_GITHUB_TOKEN=' + copilot]
@@ -361,6 +387,8 @@ def create_sandbox(name, mount, copilot, refs):
         kits.extend(['--kit', str(ROOT / 'kits/new-relic.zip')])
         region = 'eu' if APIS['new_relic'] == 'api.eu.newrelic.com' else 'us'
         env.extend(['--env', 'PI_SBX_NR_REGION=' + region])
+    if aws:
+        env.extend(['--static-mcp', name, '--env', 'NODE_USE_ENV_PROXY=1'])
     sbx('create', 'shell', '--name', name, '--skills', FS['shared_skills'], *kits, *env, mount)
     return placeholders
 
@@ -423,10 +451,20 @@ def host_checks():
     return services, cert, inc
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--oauth-host', action='append', default=[], help='additional trusted SSO hostname (HTTPS only)')
-    args = parser.parse_args()
+    parser.add_argument('--aws', '--aws-api', action='store_true',
+                        help='enable AWS MCP with the host profile and its IAM permissions, including writes')
+    parser.add_argument('--aws-profile', help='enable AWS MCP with this specific host profile (IAM permissions apply)')
+    args = parser.parse_args(argv)
+    if args.aws and args.aws_profile is None:
+        args.aws_profile = os.getenv('AWS_PROFILE') or os.getenv('AWS_DEFAULT_PROFILE') or 'default'
+    return args
+
+
+def main():
+    args = parse_args()
     path = workspace(Path.cwd())
     refs = references(SECRETS['references'], os.environ)
     hosts = HOSTS.union(hostname(host) for host in args.oauth_host)
@@ -443,15 +481,16 @@ def main():
     placeholder = 'pi-proxy-' + secrets.token_hex(24)
     name = 'pi-' + secrets.token_hex(6)
     print('Disposable sandbox:', name, flush=True)
-    placeholders = create_sandbox(name, mount, placeholder, refs)
-    try:
-        network(name, hosts)
-        attach_copilot(name, placeholder)
-        provision(name, refs, placeholders, files, cert, inc)
-        configure_copilot(name, files['settings.json'])
-        sbx('exec', '-it', '-w', path, name, 'bash', '-ec', ENV + 'exec pi --no-approve')
-    finally:
-        sbx('rm', '--force', name)
+    with aws_gateway(name, args.aws_profile, files):
+        placeholders = create_sandbox(name, mount, placeholder, refs, aws=args.aws_profile is not None)
+        try:
+            network(name, hosts)
+            attach_copilot(name, placeholder)
+            provision(name, refs, placeholders, files, cert, inc)
+            configure_copilot(name, files['settings.json'])
+            sbx('exec', '-it', '-w', path, name, 'bash', '-ec', ENV + 'exec pi --no-approve')
+        finally:
+            sbx('rm', '--force', name)
 
 
 if __name__ == '__main__':

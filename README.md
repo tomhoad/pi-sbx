@@ -115,6 +115,20 @@ git commit -S
 
 Use a standalone clone rather than a linked worktree that needs a parent `.git` directory. Review any changes to Git configuration or hooks before running host builds or committing.
 
+## AWS MCP with host saml2aws (optional)
+
+Plain `pi-sbx` does not enable AWS.
+
+Sign in on the host and check the role before launching. For the default profile:
+
+```sh
+saml2aws login
+aws sts get-caller-identity --profile default
+pi-sbx --aws
+```
+
+`--aws` selects the host's `AWS_PROFILE`, then `AWS_DEFAULT_PROFILE`, then `default`.
+
 ## MCP and web search
 
 Run `/mcp` in Pi to check connections. Remote servers are optional. Add the approved URLs to your host Pi configuration in `~/.pi/agent/mcp.json` and relaunch to enable them.
