@@ -1,3 +1,5 @@
+# Default: writable current project only; no shared host skills or extra mounts.
+# Installation-wide setting: edit here and rerun make install (no host override).
 # The launcher never accepts additional mounts. Set read_only to true for review sessions.
 workspace: current-directory
 read_only: false

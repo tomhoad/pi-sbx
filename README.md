@@ -1,24 +1,45 @@
 # pi-sbx
 
-Run Pi in a fresh sbx sandbox with access to your current project. **The sandbox is disposable. Your project changes are not.**
+Run Pi in a fresh sbx sandbox with access to your current project.
 
 ## Install
 
-You'll need Git, Make, Node.js 22+, uv, the standalone sbx CLI and host Pi signed in to GitHub Copilot. The defaults assume a Copilot Individual account and system certificate trust. See [host settings](#host-settings) for other accounts and private services.
+Run these commands in a terminal, not inside a sandbox.
 
-For a first time install, run:
+### 1. Prepare
+
+Install these prerequisites first:
+
+- [Git](https://git-scm.com/downloads) and Make (on macOS, run `xcode-select --install` for the command-line tools).
+- [Node.js 22+](https://nodejs.org/en/download) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+- The standalone `sbx` CLI and host Pi at `~/.pi/agent/bin/pi`. You'll need access to GitHub Copilot too.
+
+In Pi, enter `/login github-copilot` and follow the sign-in prompts, then quit Pi.
+
+### 2. Download and install pi-sbx
 
 ```sh
+git clone https://github.com/tomhoad/pi-sbx.git
+cd pi-sbx
 make install
 ```
 
-The installer checks your workstation and installs the launcher, settings and local sbx kits. Pi is included on every launch. The New Relic kit loads only when you configure its secret reference. Run the same command to update them.
+The installer runs tests, checks your workstation, and installs the launcher into `~/.local/bin`, with settings and kits in `~/.local/share/pi-sbx`. If your terminal cannot find `pi-sbx`, run:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Add that line to your shell startup file (`~/.zshrc` for zsh or `~/.bashrc` for bash) to keep it for future terminals.
+
+**No configuration edits are needed for Copilot Individual with system certificate trust.** The shipped `config/*.yaml` files provide the defaults: a writable current-project mount, approved HTTPS hosts only, GitHub integration and public web search. AWS, private CAs and 1Password-backed APIs are opt-in. For Copilot Business/Enterprise or private services, set up [host overrides](#host-settings) before installing.
 
 ## Launch Pi
 
-From the project you want Pi to work on, run:
+Change into the project you want Pi to work on, then launch it. Replace the example path with your project's directory (not the pi-sbx checkout, unless that's what you want to edit):
 
 ```sh
+cd /path/to/your/project
 pi-sbx
 ```
 
@@ -31,9 +52,9 @@ Pi can read and change **everything in the current directory** but not outside, 
 With the 1Password CLI and desktop integration enabled, **export a reference on the host and use a placeholder in the sandbox.** Both variable names come from the service ID, not the 1Password item title. Use uppercase environment names and keep any underscores: `OP_<SERVICE_NAME>` holds an `op://` reference on the host; `SBX_<SERVICE_NAME>` holds only a proxy placeholder in the sandbox.
 
 | Service ID  | Host: `OP_<SERVICE_NAME>` | Sandbox: `SBX_<SERVICE_NAME>` |
-| ----------- | ------------------------ | ---------------------------- |
-| `new_relic` | `OP_NEW_RELIC`           | `SBX_NEW_RELIC`              |
-| `github`    | `OP_GITHUB`              | `SBX_GITHUB`                 |
+| ----------- | ------------------------- | ----------------------------- |
+| `new_relic` | `OP_NEW_RELIC`            | `SBX_NEW_RELIC`               |
+| `github`    | `OP_GITHUB`               | `SBX_GITHUB`                  |
 
 ### Example: Add a new API (e.g. Datadog)
 
@@ -82,15 +103,21 @@ The sbx proxy replaces the placeholder in the outgoing header only for the confi
 
 ## Host settings
 
-Keep private configuration **outside the checkout** in `~/.config/pi-sbx/`. Copy only the files you need. For example, from the harness checkout:
+The main `config/*.yaml` files in this repository are the shared, working defaults. `make install` copies them into `~/.local/share/pi-sbx/config/`; do not edit those installed copies because updates replace them.
+
+For your own settings, keep overrides **outside the checkout** in `~/.config/pi-sbx/`. Copy only a file you need to change. For example, from the pi-sbx checkout, to use Copilot Business:
 
 ```sh
 mkdir -p ~/.config/pi-sbx
 chmod 700 ~/.config/pi-sbx
-cp -n config/apis.yaml ~/.config/pi-sbx/
+cp -n config/providers.yaml ~/.config/pi-sbx/
+chmod 600 ~/.config/pi-sbx/providers.yaml
+nano ~/.config/pi-sbx/providers.yaml
 ```
 
-Each file replaces the matching installed file in full, not just the fields you edit. Overrides must be regular files owned by you and not writable by others. They're validated on install and every launch. Launch a new sandbox to apply changes. Reinstalling won't overwrite them.
+In that file, change `copilot_host` to `api.business.githubcopilot.com` (or `api.enterprise.githubcopilot.com` for Enterprise). Leave the other fields intact. In nano, press Ctrl+O then Enter to save, and Ctrl+X to exit. For other settings, copy the corresponding file from the table below and edit that copy instead.
+
+Each override replaces the matching default file **in full**; fields are not merged. Overrides must be regular files owned by you and not writable by others. They're validated on install and every launch. Launch a new sandbox to apply changes; no reinstall is needed for an installed launcher. Reinstalling won't overwrite them. To return to a default, remove only its override file.
 
 | File                | Customize                                                                                                                                                                                                   |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -160,7 +187,7 @@ If sign-in requires another SSO hostname, verify it first, then relaunch with `p
 | sbx isn't ready                            | Install the standalone `sbx` CLI, run `sbx login` and check `sbx policy ls --wide`. Only on a new, uninitialized setup, run `sbx policy init deny-all`. This affects all sandboxes. Don't reset an existing policy. |
 | Startup reports unexpected access          | Disable clipboard image paste and proxy exceptions. Check `sbx secret ls --global --quiet`; only `github` and `copilot` are accepted globally.                                                                      |
 | Copilot login fails                        | Run `/login github-copilot` in host Pi (`~/.pi/agent/bin/pi`), then relaunch.                                                                                                                                       |
-| Missing MCP server or unexpected URL       | Check `mcpServers` in `~/.pi/agent/mcp.json`. Configured HTTPS URLs must match the hostnames in the active `mcp.yaml`. Include `github` if using `OP_GITHUB`.                                                   |
+| Missing MCP server or unexpected URL       | Check `mcpServers` in `~/.pi/agent/mcp.json`. Configured HTTPS URLs must match the hostnames in the active `mcp.yaml`. Include `github` if using `OP_GITHUB`.                                                       |
 | Missing custom certificates                | Check your host `certificates.yaml` and verify the listed files exist.                                                                                                                                              |
 | `verify ref failed`                        | Enable 1Password CLI desktop integration and check `op whoami`. Verify the vault, item and field. If titles are duplicated, use the item ID instead of the title.                                                   |
 | Network request blocked                    | Check `sbx policy log`. Review the destination before changing your host `network.yaml` and relaunching.                                                                                                            |

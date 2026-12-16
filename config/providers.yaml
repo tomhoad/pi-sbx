@@ -1,3 +1,5 @@
+# Default: Copilot Individual; no model pin. Business/Enterprise users should copy
+# this whole file to ~/.config/pi-sbx/providers.yaml and change copilot_host.
 default: github-copilot
 # Use the host's Pi OAuth through the sbx credential proxy, not a guest login.
 copilot_host: api.individual.githubcopilot.com

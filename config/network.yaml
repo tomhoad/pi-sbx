@@ -1,3 +1,5 @@
+# Default: deny outbound traffic except the HTTPS hosts below.
+# For private MCP/SSO hosts, copy this whole file to ~/.config/pi-sbx/network.yaml.
 # Exact DNS names only. No IPs, globs, UDP or plaintext HTTP.
 default: deny
 ports: [443]

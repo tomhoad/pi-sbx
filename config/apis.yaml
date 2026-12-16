@@ -1,3 +1,5 @@
+# Default: no direct API access until you supply a 1Password reference.
+# Add private services in ~/.config/pi-sbx/apis.yaml, not in this shared file.
 # Direct API hosts are added to TCP/443 only for services with a secret reference.
 services:
   new_relic: api.newrelic.com  # EU: api.eu.newrelic.com

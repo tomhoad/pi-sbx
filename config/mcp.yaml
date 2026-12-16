@@ -1,3 +1,5 @@
+# Defaults: GitHub integration and public Exa search; no private MCP servers.
+# Customize in ~/.config/pi-sbx/mcp.yaml; also approve new hosts in network.yaml.
 # Remote URLs come from ~/.pi/agent/mcp.json; their host must match exactly.
 # GitHub uses local stdio unless a 1Password reference selects remote mode.
 servers:

@@ -1,3 +1,5 @@
+# Shared, pinned tool versions for reproducible installs; no host override.
+# Most users should keep these defaults. Changes require make install.
 pi: '1.1.0'
 node: '22.22.0'
 npm: '10.9.4'
