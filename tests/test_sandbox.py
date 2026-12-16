@@ -37,10 +37,13 @@ class Harness(unittest.TestCase):
 
     def test_reference_precedence(self):
         refs = s['references']
-        self.assertEqual(refs({'github': 'op://a/b/c'}, {'OP_GITHUB_REF': 'op://d/e/f'}),
+        self.assertEqual(refs({'github': 'op://a/b/c'}, {'OP_GITHUB': 'op://d/e/f'}),
                          {'github': 'op://d/e/f'})
-        with self.assertRaises(ValueError):
-            refs({'github': 'literal'}, {})
+        self.assertEqual(refs({'github': 'op://a/b/c'}, {}), {'github': 'op://a/b/c'})
+        self.assertEqual(refs({}, {'SBX_GITHUB': 'placeholder', 'OP_GITHUB_REF': 'op://old/item/key'}), {})
+        for defaults, env in [({'github': 'literal'}, {}), ({}, {'OP_GITHUB': 'literal'})]:
+            with self.subTest(defaults=defaults, env=env), self.assertRaises(ValueError):
+                refs(defaults, env)
 
     def test_config_not_relative_to_workspace(self):
         config = self.project / 'config'
@@ -274,7 +277,7 @@ class Harness(unittest.TestCase):
         ref = 'op://example/item/credential'
         self.assertNotIn('new_relic', s['SERVERS'])
         self.assertNotIn(s['APIS']['new_relic'], s['HOSTS'])
-        refs = s['references']({}, {'OP_NEW_RELIC_REF': ref})
+        refs = s['references']({}, {'OP_NEW_RELIC': ref})
         self.assertEqual(refs, {'new_relic': ref})
         calls = []
         provision = s['provision']

@@ -86,7 +86,7 @@ def references(defaults, env):
     require(isinstance(defaults, dict) and defaults.keys() <= SECRET_HOSTS.keys(), 'Unknown secret reference')
     refs = {}
     for k in SECRET_HOSTS:
-        ref = env.get('OP_' + k.upper() + '_REF', defaults.get(k))
+        ref = env.get('OP_' + k.upper(), defaults.get(k))
         if ref is not None:
             require(isinstance(ref, str) and re.fullmatch(r'op://[^/\r\n]+/[^/\r\n]+/[^\r\n]+', ref),
                     f'Invalid 1Password reference for {k}')
@@ -477,7 +477,7 @@ def main():
     if refs:
         print('1Password services:', ', '.join(refs), flush=True)
     if 'github' in SERVERS and 'github' not in refs and 'github' not in services:
-        print('GitHub MCP requires the sbx GitHub service or OP_GITHUB_REF.', flush=True)
+        print('GitHub MCP requires the sbx GitHub service or OP_GITHUB.', flush=True)
     placeholder = 'pi-proxy-' + secrets.token_hex(24)
     name = 'pi-' + secrets.token_hex(6)
     print('Disposable sandbox:', name, flush=True)

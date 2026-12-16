@@ -28,12 +28,14 @@ Pi can read and change **everything in the current directory** but not outside, 
 
 ## Add a secret
 
-With the 1Password CLI and desktop integration enabled, **export a reference on the host and use a placeholder in the sandbox.** Both variable names come from the service ID, not the 1Password item title. Uppercase the ID and keep any underscores:
+With the 1Password CLI and desktop integration enabled, **export a reference on the host and use a placeholder in the sandbox.** Both variable names come from the service ID, not the 1Password item title. Use uppercase environment names and keep any underscores: `OP_<SERVICE_NAME>` holds an `op://` reference on the host; `SBX_<SERVICE_NAME>` holds only a proxy placeholder in the sandbox.
 
-| Service ID  | Host: `OP_<SERVICE>_REF` | Sandbox: `SBX_<SERVICE>` |
-| ----------- | ------------------------ | ------------------------ |
-| `new_relic` | `OP_NEW_RELIC_REF`       | `SBX_NEW_RELIC`          |
-| `github`    | `OP_GITHUB_REF`          | `SBX_GITHUB`             |
+| Service ID  | Host: `OP_<SERVICE_NAME>` | Sandbox: `SBX_<SERVICE_NAME>` |
+| ----------- | ------------------------ | ---------------------------- |
+| `new_relic` | `OP_NEW_RELIC`           | `SBX_NEW_RELIC`              |
+| `github`    | `OP_GITHUB`              | `SBX_GITHUB`                 |
+
+Upgrading from the old naming? Rename host exports such as `OP_NEW_RELIC_REF` to `OP_NEW_RELIC` and run `make install` to update the launcher. The `_REF` names are no longer read; sandbox names and `secrets.yaml` service IDs are unchanged.
 
 ### Example: New Relic (already configured)
 
@@ -41,7 +43,7 @@ With the 1Password CLI and desktop integration enabled, **export a reference on 
 2. **On the host**, export the copied `op://` reference, never the key itself. Launch Pi from the same terminal. No reinstall is needed.
 
    ```sh
-   export OP_NEW_RELIC_REF='op://Employee/New Relic API Key/credential'
+   export OP_NEW_RELIC='op://Employee/New Relic API Key/credential'
    pi-sbx
    ```
 
@@ -66,7 +68,7 @@ services:
 Then, **on the host** in your project directory:
 
 ```sh
-export OP_DATADOG_REF='op://Example/Datadog API Key/credential'
+export OP_DATADOG='op://Example/Datadog API Key/credential'
 pi-sbx
 ```
 
@@ -76,7 +78,7 @@ pi-sbx
 !curl -fsS https://api.datadoghq.com/api/v1/validate -H "DD-API-KEY: $SBX_DATADOG"
 ```
 
-No new kit, code or reinstall is needed for a host override. To disable this example, run `unset OP_DATADOG_REF` on the host before the next launch.
+No new kit, code or reinstall is needed for a host override. To disable this example, run `unset OP_DATADOG` on the host before the next launch.
 
 ## Host settings
 
@@ -101,7 +103,7 @@ Each file replaces the matching installed file in full, not just the fields you 
 
 ## Git and GitHub
 
-Ask Pi to inspect changes, run tests or prepare a diff. GitHub remotes use HTTPS inside the sandbox, including when your checkout uses SSH on the host. Git uses your global name and email. For private repositories, use the sbx GitHub service or set `OP_GITHUB_REF` to a repository-limited personal access token reference.
+Ask Pi to inspect changes, run tests or prepare a diff. GitHub remotes use HTTPS inside the sandbox, including when your checkout uses SSH on the host. Git uses your global name and email. For private repositories, use the sbx GitHub service or set `OP_GITHUB` to a repository-limited personal access token reference.
 
 To sign commits yourself, tell Pi to leave changes uncommitted. Quit Pi, review the changes on your host, then stage and sign as usual:
 
@@ -133,8 +135,8 @@ pi-sbx --aws
 
 Run `/mcp` in Pi to check connections. Remote servers are optional. Add the approved URLs to your host Pi configuration in `~/.pi/agent/mcp.json` and relaunch to enable them.
 
-- **GitHub:** uses the sbx GitHub service by default. No separate MCP login is needed. `OP_GITHUB_REF` switches GitHub MCP to the configured remote endpoint.
-- **Other servers:** for a server named `tools`, add `tools: mcp.example.org` under `servers` in your host `mcp.yaml` and list the hostname under `allow.mcp` in your host `network.yaml`. Use the matching `mcpServers.tools.url` in host Pi. Run `/mcp login tools` or export `OP_TOOLS_REF` before launch if the service accepts a bearer token.
+- **GitHub:** uses the sbx GitHub service by default. No separate MCP login is needed. `OP_GITHUB` switches GitHub MCP to the configured remote endpoint.
+- **Other servers:** for a server named `tools`, add `tools: mcp.example.org` under `servers` in your host `mcp.yaml` and list the hostname under `allow.mcp` in your host `network.yaml`. Use the matching `mcpServers.tools.url` in host Pi. Run `/mcp login tools` or export `OP_TOOLS` before launch if the service accepts a bearer token.
 - **Web search:** ask Pi to search public documentation. Exa receives the query, so leave out private code, logs and credentials.
 
 If sign-in requires another SSO hostname, verify it first, then relaunch with `pi-sbx --oauth-host login.example.org`.
@@ -158,7 +160,7 @@ If sign-in requires another SSO hostname, verify it first, then relaunch with `p
 | sbx isn't ready                            | Install the standalone `sbx` CLI, run `sbx login` and check `sbx policy ls --wide`. Only on a new, uninitialized setup, run `sbx policy init deny-all`. This affects all sandboxes. Don't reset an existing policy. |
 | Startup reports unexpected access          | Disable clipboard image paste and proxy exceptions. Check `sbx secret ls --global --quiet`; only `github` and `copilot` are accepted globally.                                                                      |
 | Copilot login fails                        | Run `/login github-copilot` in host Pi (`~/.pi/agent/bin/pi`), then relaunch.                                                                                                                                       |
-| Missing MCP server or unexpected URL       | Check `mcpServers` in `~/.pi/agent/mcp.json`. Configured HTTPS URLs must match the hostnames in the active `mcp.yaml`. Include `github` if using `OP_GITHUB_REF`.                                                   |
+| Missing MCP server or unexpected URL       | Check `mcpServers` in `~/.pi/agent/mcp.json`. Configured HTTPS URLs must match the hostnames in the active `mcp.yaml`. Include `github` if using `OP_GITHUB`.                                                   |
 | Missing custom certificates                | Check your host `certificates.yaml` and verify the listed files exist.                                                                                                                                              |
 | `verify ref failed`                        | Enable 1Password CLI desktop integration and check `op whoami`. Verify the vault, item and field. If titles are duplicated, use the item ID instead of the title.                                                   |
 | Network request blocked                    | Check `sbx policy log`. Review the destination before changing your host `network.yaml` and relaunching.                                                                                                            |
