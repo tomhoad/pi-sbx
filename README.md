@@ -1,0 +1,151 @@
+# pi-sbx
+
+Run Pi in a fresh sbx sandbox with access to your current project. **The sandbox is disposable. Your project changes are not.**
+
+## Install
+
+You'll need Git, Make, Node.js 22+, uv, the standalone sbx CLI and host Pi signed in to GitHub Copilot. The defaults assume a Copilot Individual account and system certificate trust. See [host settings](#host-settings) for other accounts and private services.
+
+From a reviewed checkout, run:
+
+```sh
+make install
+```
+
+The installer checks your workstation and installs the launcher, settings and local sbx kits. Pi is included on every launch. The New Relic kit loads only when you configure its secret reference. Run the same command to update them.
+
+## Launch Pi
+
+From the project you want Pi to work on, run:
+
+```sh
+pi-sbx
+```
+
+Each launch creates and configures a new sandbox. Ask Pi to work on your project as usual. Use `/model` to switch Copilot models and `/mcp` to check connected services. Quit Pi to remove the sandbox.
+
+Use a dedicated checkout. Pi can read and change **everything in the current directory**, including ignored files, `.env` and `.git`. Keep credentials out of the project.
+
+## Add a secret
+
+With the 1Password CLI and desktop integration enabled, **export a reference on the host and use a placeholder in the sandbox.** Both variable names come from the service ID, not the 1Password item title. Uppercase the ID and keep any underscores:
+
+| Service ID | Host: `OP_<SERVICE>_REF` | Sandbox: `SBX_<SERVICE>` |
+| --- | --- | --- |
+| `new_relic` | `OP_NEW_RELIC_REF` | `SBX_NEW_RELIC` |
+| `github` | `OP_GITHUB_REF` | `SBX_GITHUB` |
+
+### Example: New Relic (already configured)
+
+1. Save a New Relic **user API key** in 1Password. On the key field, choose **Copy Secret Reference**.
+2. **On the host**, export the copied `op://` reference, never the key itself. Launch Pi from the same terminal. No reinstall is needed.
+
+   ```sh
+   export OP_NEW_RELIC_REF='op://Example/New Relic API Key/credential'
+   pi-sbx
+   ```
+
+3. **In Pi**, enter `!nr accounts`. The helper adds the header for you. To make the same NerdGraph request directly, enter:
+
+   ```text
+   !curl -fsS https://api.newrelic.com/graphql -H "API-Key: $SBX_NEW_RELIC" -H 'Content-Type: application/json' --data '{"query":"{ actor { accounts { id name } } }"}'
+   ```
+
+The sbx proxy replaces the placeholder in the outgoing header only for the configured hostname. Git and MCP handle authentication automatically when configured. For New Relic EU, set `new_relic: api.eu.newrelic.com` in your [host settings](#host-settings) and use that hostname in direct calls.
+
+### Example: Add a new API (Datadog)
+
+For a machine-only integration, copy `config/apis.yaml` into [your host settings](#host-settings). Add `datadog` under the existing `services` key, keeping the other entries:
+
+```yaml
+services:
+  new_relic: api.newrelic.com
+  datadog: api.datadoghq.com
+```
+
+Then, **on the host** in your project directory:
+
+```sh
+export OP_DATADOG_REF='op://Example/Datadog API Key/credential'
+pi-sbx
+```
+
+**In Pi**, use the header Datadog expects to validate the key:
+
+```text
+!curl -fsS https://api.datadoghq.com/api/v1/validate -H "DD-API-KEY: $SBX_DATADOG"
+```
+
+No new kit, code or reinstall is needed for a host override. To disable this example, run `unset OP_DATADOG_REF` on the host before the next launch.
+
+## Host settings
+
+Keep private configuration **outside the checkout** in `~/.config/pi-sbx/`. Copy only the files you need. For example, from the harness checkout:
+
+```sh
+mkdir -p ~/.config/pi-sbx
+chmod 700 ~/.config/pi-sbx
+cp -n config/apis.yaml ~/.config/pi-sbx/
+```
+
+Each file replaces the matching installed file in full, not just the fields you edit. Overrides must be regular files owned by you and not writable by others. They're validated on install and every launch. Launch a new sandbox to apply changes. Reinstalling won't overwrite them.
+
+| File | Customize |
+| --- | --- |
+| `providers.yaml` | Set `copilot_host` to `api.business.githubcopilot.com` or `api.enterprise.githubcopilot.com` for those plans. Keep account-specific model settings here. |
+| `network.yaml` | Exact approved HTTPS hostnames, including MCP and SSO. |
+| `mcp.yaml` | Map each optional server ID to the same hostname approved in the network file. |
+| `apis.yaml` | Direct API service IDs and hostnames. Only enabled when a secret reference is present. |
+| `secrets.yaml` | Optional default 1Password references, never raw secrets. An exported reference takes precedence. |
+| `certificates.yaml` | For a private CA, set `directory` to a trusted directory under `/opt` and `bundle` to the public PEM filename. Leave `include` null unless you need a trusted, secret-free shell file sourced in the guest. |
+
+## Git and GitHub
+
+Ask Pi to inspect changes, run tests or prepare a diff. GitHub remotes use HTTPS inside the sandbox, including when your checkout uses SSH on the host. Git uses your global name and email. For private repositories, use the sbx GitHub service or set `OP_GITHUB_REF` to a repository-limited personal access token reference.
+
+To sign commits yourself, tell Pi to leave changes uncommitted. Quit Pi, review the changes on your host, then stage and sign as usual:
+
+```sh
+git status
+git diff
+git diff --cached
+git add -p
+git commit -S
+```
+
+Use a standalone clone rather than a linked worktree that needs a parent `.git` directory. Review any changes to Git configuration or hooks before running host builds or committing.
+
+## MCP and web search
+
+Run `/mcp` in Pi to check connections. Remote servers are optional. Add the approved URLs to your host Pi configuration in `~/.pi/agent/mcp.json` and relaunch to enable them.
+
+- **GitHub:** uses the sbx GitHub service by default. No separate MCP login is needed. `OP_GITHUB_REF` switches GitHub MCP to the configured remote endpoint.
+- **Other servers:** for a server named `tools`, add `tools: mcp.example.org` under `servers` in your host `mcp.yaml` and list the hostname under `allow.mcp` in your host `network.yaml`. Use the matching `mcpServers.tools.url` in host Pi. Run `/mcp login tools` or export `OP_TOOLS_REF` before launch if the service accepts a bearer token.
+- **Web search:** ask Pi to search public documentation. Exa receives the query, so leave out private code, logs and credentials.
+
+If sign-in requires another SSO hostname, verify it first, then relaunch with `pi-sbx --oauth-host login.example.org`.
+
+## What it doesn't do
+
+- **Undo work.** Edits, commits, pushes and remote API actions survive sandbox removal.
+- **Keep guest state.** Pi history, guest logins and tools installed outside the project disappear when you quit.
+- **Share your signing keys.** Your home directory and SSH agent aren't mounted. Sign commits on the host.
+- **Make credentials read-only.** Any sandbox process can use a configured grant against its approved host. Restrict permissions at the service.
+- **Allow unrestricted internet access or prevent all data sharing.** Approved services can receive data from the sandbox.
+
+## First-run checks and troubleshooting
+
+`make install` installs the launcher. It doesn't change your workstation's sbx policy or sign you into services. If setup or launch fails, check the following:
+
+| Symptom | What to check on the host |
+| --- | --- |
+| Installation fails or `pi-sbx` isn't found | Install Git, `make`, `uv` and Node.js 22+. Include `~/.local/bin` in `PATH`. |
+| Kit validation or loading fails | Use a version of sbx that supports local v2 mixins with the shell agent (tested on 0.48.0). If local kits are disabled, contact your administrator. |
+| sbx isn't ready | Install the standalone `sbx` CLI, run `sbx login` and check `sbx policy ls --wide`. Only on a new, uninitialized setup, run `sbx policy init deny-all`. This affects all sandboxes. Don't reset an existing policy. |
+| Startup reports unexpected access | Disable clipboard image paste and proxy exceptions. Check `sbx secret ls --global --quiet`; only `github` and `copilot` are accepted globally. |
+| Copilot login fails | Run `/login github-copilot` in host Pi (`~/.pi/agent/bin/pi`), then relaunch. |
+| Missing MCP server or unexpected URL | Check `mcpServers` in `~/.pi/agent/mcp.json`. Configured HTTPS URLs must match the hostnames in the active `mcp.yaml`. Include `github` if using `OP_GITHUB_REF`. |
+| Missing custom certificates | Check your host `certificates.yaml` and verify the listed files exist. |
+| `verify ref failed` | Enable 1Password CLI desktop integration and check `op whoami`. Verify the vault, item and field. If titles are duplicated, use the item ID instead of the title. |
+| Network request blocked | Check `sbx policy log`. Review the destination before changing your host `network.yaml` and relaunching. |
+| Interrupted session left a sandbox running | Run `sbx ls`, confirm the name printed at launch, then remove only that sandbox with `sbx rm --force NAME`. |

@@ -1,0 +1,6 @@
+# Use system trust by default. Set private CA paths only in the host override.
+directory: null
+bundle: null
+include: null
+file_variables: [SSL_CERT_FILE, REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE, GIT_SSL_CAINFO, NODE_EXTRA_CA_CERTS, NPM_CONFIG_CAFILE, PIP_CERT]
+directory_variables: [SSL_CERT_DIR, GIT_SSL_CAPATH]

@@ -1,0 +1,8 @@
+# Remote URLs come from ~/.pi/agent/mcp.json; their host must match exactly.
+# GitHub uses local stdio unless a 1Password reference selects remote mode.
+servers:
+  github: api.githubcopilot.com
+web_search:
+  url: https://mcp.exa.ai/mcp?tools=web_search_exa
+  exposure: direct
+  description: Search public documentation via Exa. Public queries only.

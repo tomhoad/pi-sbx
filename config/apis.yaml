@@ -1,0 +1,3 @@
+# Direct API hosts are added to TCP/443 only for services with a secret reference.
+services:
+  new_relic: api.newrelic.com  # EU: api.eu.newrelic.com

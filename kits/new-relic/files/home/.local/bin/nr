@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+'use strict';
+const endpoint = process.env.PI_SBX_NR_REGION === 'eu'
+  ? 'https://api.eu.newrelic.com/graphql' : 'https://api.newrelic.com/graphql';
+const usage = `nr accounts
+nr entities --domain APM
+nr query --account ID 'SELECT count(*) FROM Transaction SINCE 1 hour ago'
+nr graphql --file query.graphql`;
+
+function request(args) {
+  const [cmd, flag, value, nrql] = args;
+  if (cmd === 'accounts' && args.length === 1)
+    return { query: '{ actor { accounts { id name } } }' };
+  if (cmd === 'entities' && args.length === 3 && flag === '--domain' && /^[A-Z_]+$/.test(value))
+    return { query: `query($filter: String!) {
+      actor { entitySearch(query: $filter) { results { entities { guid name } nextCursor } } }
+    }`, variables: { filter: `domain = '${value}'` } };
+  if (cmd === 'query' && args.length === 4 && flag === '--account' && /^[1-9]\d*$/.test(value)
+      && Number.isSafeInteger(Number(value)) && nrql.trim())
+    return { query: `query($id: Int!, $nrql: Nrql!) {
+      actor { account(id: $id) { nrql(query: $nrql) { results } } }
+    }`, variables: { id: Number(value), nrql } };
+  if (cmd === 'graphql' && args.length === 3 && flag === '--file') {
+    const query = require('node:fs').readFileSync(value, 'utf8');
+    if (/^\s*(?:query\b|\{)/.test(query) && !/\bmutation\b/i.test(query)) return { query };
+    throw new Error('Expected a GraphQL query, not a mutation');
+  }
+  throw new Error(usage);
+}
+
+async function run(args) {
+  const body = JSON.stringify(request(args));
+  const key = process.env.SBX_NEW_RELIC;
+  if (!key) throw new Error('Missing SBX_NEW_RELIC sandbox placeholder');
+  const response = await fetch(endpoint, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
+    headers: { 'Content-Type': 'application/json', 'API-Key': key }, body
+  });
+  if (response.status === 429) throw new Error('Rate limited; retry later with a narrower query');
+  if (!response.ok) throw new Error(`New Relic HTTP ${response.status}`);
+  const result = await response.json();
+  if (result.errors?.length || !result.data) {
+    const messages = result.errors?.map(e => e.message).join('; ') || 'Missing data';
+    throw new Error(`NerdGraph: ${messages.replaceAll(key, '[redacted]')}`);
+  }
+  return result.data;
+}
+
+module.exports = { run, request };
+if (require.main === module) {
+  if (process.argv[2] === '--help') console.log(usage);
+  else run(process.argv.slice(2)).then(data => console.log(JSON.stringify(data, null, 2)))
+    .catch(error => { console.error(error.message); process.exitCode = 1; });
+}

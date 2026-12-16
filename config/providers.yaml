@@ -1,0 +1,15 @@
+default: github-copilot
+# Use the host's Pi OAuth through the sbx credential proxy, not a guest login.
+copilot_host: api.individual.githubcopilot.com
+preferred_model: null
+enabled_models: ['github-copilot/*']
+import_models: []
+catalog_additions: []
+unset:
+  - XAI_API_KEY
+  - ANTHROPIC_API_KEY
+  - OPENAI_API_KEY
+  - NEBIUS_API_KEY
+  - MISTRAL_API_KEY
+  - GOOGLE_API_KEY
+  - OPENROUTER_API_KEY

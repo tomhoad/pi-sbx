@@ -1,0 +1,11 @@
+# The launcher never accepts additional mounts. Set read_only to true for review sessions.
+workspace: current-directory
+read_only: false
+shared_skills: 'off'
+# Additional paths that must not overlap the workspace.
+protected:
+  - ~/.ssh
+  - ~/.docker
+  - ~/.config
+  - ~/.aws
+  - ~/.gnupg

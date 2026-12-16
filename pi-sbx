@@ -1,0 +1,466 @@
+#!/usr/bin/env -S python3 -I
+"""Launch Pi in a fresh sbx sandbox from the project root."""
+import argparse
+import fnmatch
+import hashlib
+import shlex
+import io
+import tarfile
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import stat
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+import yaml
+
+HOME = Path.home()
+AGENT = HOME / '.pi/agent'
+ROOT = Path(__file__).resolve().parent
+LOCAL = HOME / '.config/pi-sbx'
+LOCAL_POLICIES = {'network', 'mcp', 'providers', 'certificates', 'apis', 'secrets'}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+class PolicyLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        mapping = super().construct_mapping(node, deep=deep)
+        require(len(mapping) == len(node.value), 'Duplicate YAML policy key')
+        return mapping
+
+
+def policy(name, keys):
+    file = ROOT / 'config' / (name + '.yaml')
+    local = LOCAL / file.name
+    if name in LOCAL_POLICIES and (local.exists() or local.is_symlink()):
+        require(not LOCAL.is_symlink() and not local.is_symlink() and local.is_file(),
+                f'Expected a regular host policy file: {local}')
+        for path in (LOCAL, local):
+            info = path.stat()
+            require(info.st_uid == os.getuid() and not info.st_mode & 0o022,
+                    f'Host policy must be owned by you and not writable by others: {path}')
+        file = local
+    try:
+        obj = yaml.load(file.read_text(), Loader=PolicyLoader)
+    except (yaml.YAMLError, ValueError):
+        raise ValueError(f'Invalid YAML or duplicate keys in {file}') from None
+    require(isinstance(obj, dict) and set(obj) == set(keys.split()), f'Unexpected or missing keys in {file}')
+    return obj
+
+
+def hostname(host):
+    require(isinstance(host, str) and len(host) <= 253 and
+            re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', host),
+            'Expected an exact public DNS name')
+    return host
+
+
+def allowlist(net):
+    require(net['default'] == 'deny' and net['ports'] == [443], 'Only default-deny TCP/443 is supported')
+    groups = net['allow']
+    require(isinstance(groups, dict) and all(isinstance(v, list) for v in groups.values()),
+            'Expected lists of network hosts')
+    hosts = {hostname(h) for group in groups.values() for h in group}
+    require('registry.npmjs.org' in hosts, 'npm registry required for bootstrap')
+    return hosts
+
+
+def variables(names):
+    require(isinstance(names, list) and names and all(re.fullmatch(r'[A-Z][A-Z0-9_]*', n) for n in names),
+            'Invalid environment variable list')
+    return names
+
+
+def references(defaults, env):
+    require(isinstance(defaults, dict) and defaults.keys() <= SECRET_HOSTS.keys(), 'Unknown secret reference')
+    refs = {}
+    for k in SECRET_HOSTS:
+        ref = env.get('OP_' + k.upper() + '_REF', defaults.get(k))
+        if ref is not None:
+            require(isinstance(ref, str) and re.fullmatch(r'op://[^/\r\n]+/[^/\r\n]+/[^\r\n]+', ref),
+                    f'Invalid 1Password reference for {k}')
+            refs[k] = ref
+    return refs
+
+
+NET = policy('network', 'default ports allow')
+HOSTS = allowlist(NET)
+FS = policy('filesystem', 'workspace read_only shared_skills protected')
+require(FS['workspace'] == 'current-directory' and FS['shared_skills'] == 'off' and
+        type(FS['read_only']) is bool and isinstance(FS['protected'], list), 'Invalid filesystem policy')
+MCP = policy('mcp', 'servers web_search')
+SERVERS = MCP['servers']
+require(isinstance(SERVERS, dict) and all(re.fullmatch('[a-z][a-z0-9_]*', k) and v in HOSTS
+                                          for k, v in SERVERS.items()), 'Invalid or unlisted MCP host')
+APIS = policy('apis', 'services')['services']
+require(isinstance(APIS, dict) and all(isinstance(k, str) and re.fullmatch('[a-z][a-z0-9_]*', k)
+        and k not in SERVERS and hostname(v) for k, v in APIS.items()), 'Invalid or duplicate API service')
+require('new_relic' not in APIS or APIS['new_relic'] in ('api.newrelic.com', 'api.eu.newrelic.com'),
+        'Unexpected New Relic API host')
+SECRET_HOSTS = SERVERS | APIS
+SEARCH = MCP['web_search']
+if SEARCH is not None:
+    require(set(SEARCH) == {'url', 'description', 'exposure'} and SEARCH['exposure'] in ('direct', 'codemode', 'deferred')
+            and urlsplit(SEARCH['url']).scheme == 'https' and urlsplit(SEARCH['url']).netloc in HOSTS,
+            'Invalid or unlisted search endpoint')
+SECRETS = policy('secrets', 'allowed_global_services references')
+require(isinstance(SECRETS['allowed_global_services'], list) and
+        set(SECRETS['allowed_global_services']) <= {'github', 'copilot'}, 'Unsupported global services')
+references(SECRETS['references'], {})
+PROVIDERS = policy('providers', 'default enabled_models import_models unset copilot_host preferred_model catalog_additions')
+COPILOT = PROVIDERS['copilot_host']
+HOST_PI = AGENT / 'bin/pi'
+require(COPILOT in HOSTS and COPILOT in {'api.enterprise.githubcopilot.com', 'api.business.githubcopilot.com',
+                                         'api.individual.githubcopilot.com'}, 'Expected an approved Copilot API endpoint')
+require(PROVIDERS['default'] == 'github-copilot' and isinstance(PROVIDERS['enabled_models'], list)
+        and PROVIDERS['enabled_models'] and all(re.fullmatch(r'github-copilot/[a-zA-Z0-9.*_-]+', m)
+        for m in PROVIDERS['enabled_models']), 'Only Copilot model patterns are allowed')
+require(isinstance(PROVIDERS['import_models'], list) and all(isinstance(m, str) for m in PROVIDERS['import_models']),
+        'Expected model IDs as a list')
+MODEL_IDS = set(PROVIDERS['import_models'])
+TLS = policy('certificates', 'directory bundle include file_variables directory_variables')
+CA = BUNDLE = INCLUDE = None
+if TLS['directory'] is not None:
+    require(re.fullmatch(r'/opt/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+', TLS['directory']) and
+            isinstance(TLS['bundle'], str) and all(isinstance(v, str) and re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', v)
+            for v in (TLS['bundle'], TLS['include']) if v is not None),
+            'Expected a trusted certificate directory below /opt and plain filenames')
+    CA = Path(TLS['directory'])
+    BUNDLE = CA / TLS['bundle']
+    if TLS['include'] is not None:
+        INCLUDE = CA / TLS['include']
+else:
+    require(TLS['bundle'] is None and TLS['include'] is None, 'Custom certificates require a directory')
+TOOLS = policy('tools', 'pi node npm fd github-mcp-server')
+for tool, spec in TOOLS.items():
+    if tool in ('fd', 'github-mcp-server'):
+        require(set(spec) == {'version', 'aarch64', 'x86_64'} and
+                all(re.fullmatch('[a-f0-9]{64}', spec[a]) for a in ('aarch64', 'x86_64')), 'Invalid release pins')
+        spec = spec['version']
+    require(re.fullmatch(r'\d+\.\d+\.\d+', spec), f'Invalid version for {tool}')
+
+
+def workspace(path):
+    path = path.resolve(strict=True)
+    require(path.is_dir() and path != HOME and path not in HOME.parents and
+            ':' not in str(path) and '\n' not in str(path), 'Select a single project directory')
+    protected_paths = [AGENT, HOST_PI, LOCAL, ROOT, HOME / '.local/bin/pi-sbx', HOME / '.local/share/pi-sbx']
+    if CA:
+        protected_paths.append(CA)
+    for item in FS['protected']:
+        extra = Path(item).expanduser()
+        require(extra.is_absolute(), 'Protected paths must be absolute or start with ~/')
+        protected_paths.append(extra)
+    for protected in protected_paths:
+        protected = protected.resolve()
+        require(path != protected and path not in protected.parents and protected not in path.parents,
+                'Do not share host configuration or the installed launcher. Install pi-sbx outside the project.')
+    def fail(e):
+        raise e
+    for root, dirs, files in os.walk(path, onerror=fail):
+        for name in dirs + files:
+            entry = Path(root) / name
+            info = entry.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                require(path in entry.resolve().parents, f'External or root symlink: {entry}')
+            elif stat.S_ISREG(info.st_mode):
+                require(info.st_nlink == 1, f'Hard-linked file: {entry}')
+            else:
+                require(stat.S_ISDIR(info.st_mode) and not os.path.ismount(entry),
+                        f'Special file or nested mount: {entry}')
+    return str(path)
+
+
+def config(agent, refs):
+    # Never transplant auth files, executable settings, commands or arbitrary headers.
+    mcp = agent / 'mcp.json'
+    source = json.loads(mcp.read_text())['mcpServers'] if mcp.exists() else {}
+    require(isinstance(source, dict), 'Expected mcpServers in ~/.pi/agent/mcp.json')
+    servers = {}
+    for name, host in SERVERS.items():
+        if name == 'github' and name not in refs:
+            servers[name] = {'command': '~/.local/bin/github-mcp-server', 'args': ['stdio'],
+                             'env': {'GITHUB_PERSONAL_ACCESS_TOKEN': '${GH_TOKEN}'}}
+            continue
+        if name not in source and name not in refs:
+            continue
+        require(isinstance(source.get(name), dict) and isinstance(source[name].get('url'), str),
+                f'Configure mcpServers.{name}.url in ~/.pi/agent/mcp.json')
+        url = source[name]['url']
+        u = urlsplit(url)
+        require(u.scheme == 'https' and u.netloc == host and not u.query and not u.fragment
+                and re.fullmatch(r'[/A-Za-z0-9._-]*', u.path) and url == u.geturl(),
+                f'Unexpected URL for {name}; check ~/.pi/agent/mcp.json')
+        servers[name] = {'url': url}
+        if name in refs:
+            servers[name]['headers'] = {'Authorization': 'Bearer ${SBX_' + name.upper() + '}'}
+    if SEARCH:
+        servers['web_search'] = SEARCH
+    files = {'mcp.json': {'mcpServers': servers},
+             'settings.json': {'defaultProvider': PROVIDERS['default'], 'enabledModels': PROVIDERS['enabled_models']}}
+    headers = {'User-Agent': 'GitHubCopilotChat/0.35.0', 'Editor-Version': 'vscode/1.107.0',
+               'Editor-Plugin-Version': 'copilot-chat/0.35.0', 'Copilot-Integration-Id': 'vscode-chat'}
+    models = []
+    for addition in PROVIDERS['catalog_additions']:
+        require(not {'headers', 'baseUrl', 'apiKey'} & addition.keys() and
+                addition.get('api') in ('openai-responses', 'anthropic-messages', 'openai-completions'),
+                'Invalid Copilot catalog entry')
+        models.append({**addition, 'headers': headers})
+    if (agent / 'models.json').exists():
+        provider = json.loads((agent / 'models.json').read_text())['providers'].get('github-copilot', {})
+        for m in provider.get('models', []):
+            if m['id'] not in MODEL_IDS or m.get('api') not in ('openai-completions', 'openai-responses'):
+                continue
+            clean = {k: m[k] for k in ('id', 'api', 'name', 'reasoning', 'thinkingLevelMap', 'input',
+                                       'inputLimits', 'cost', 'contextWindow', 'maxTokens') if k in m}
+            clean['headers'] = headers
+            models.append(clean)
+    files['models.json'] = {'providers': {'github-copilot': {'baseUrl': 'https://' + COPILOT, 'models': models}}}
+    return files
+
+
+def sbx(*args, capture=False, data=None):
+    proc = subprocess.run(['sbx', *args], input=data, cwd='/',
+                          stdout=subprocess.PIPE if capture else None)
+    # sbx 0.48 reports an expected network denial with exit status 1.
+    if args[:3] == ('policy', 'check', 'network') and proc.returncode == 1 and proc.stdout:
+        if json.loads(proc.stdout).get('allowed') is False:
+            return proc.stdout
+    proc.check_returncode()
+    return proc.stdout
+
+
+def check_policy(name, target, expected, proto='tcp'):
+    scope = ['--sandbox', name] if name else []
+    result = json.loads(sbx('policy', 'check', 'network', *scope, '--json',
+                            '--protocol', proto, target, capture=True))
+    require(isinstance(result, dict), 'Unknown policy check response')
+    decision = result.get('decision')
+    if decision is None and isinstance(result.get('allowed'), bool):
+        decision = 'allow' if result['allowed'] else 'deny'
+    require(str(decision).lower() == expected, f'Cannot confirm {expected} for {target} ({proto}); inspect sbx policy check network --json')
+
+
+def network(name, hosts):
+    # A catch-all deny can override exact allows. Require a clean default-deny baseline instead.
+    for kind in ('network', 'http'):
+        rules = json.loads(sbx('policy', 'ls', name, '--type', kind, '--decision', 'allow', '--json', capture=True))
+        if isinstance(rules, dict):
+            rules = rules.get('policies', rules.get('rules', rules))
+        require(rules in (None, [], {}), 'Inherited or unknown allow rules. Require clean deny-all; inspect sbx policy ls --wide.')
+    check_policy(name, 'registry.npmjs.org', 'deny')
+    sbx('policy', 'allow', 'network', '--sandbox', name, ','.join(f'{h}:{port}' for h in sorted(hosts) for port in NET['ports']))
+    for target in ('example.com', '1.1.1.1', '169.254.169.254:80', 'host.docker.internal', 'github.com:80'):
+        check_policy(name, target, 'deny')
+    check_policy(name, 'example.com', 'deny', 'udp')
+    check_policy(name, 'registry.npmjs.org', 'allow')
+
+
+# The sbx shell template injects provider placeholders even without service grants.
+# Do not unset GH_TOKEN (Git/MCP) or COPILOT_GITHUB_TOKEN (Pi).
+CLEAN_PROVIDERS = 'unset ' + ' '.join(variables(PROVIDERS['unset'])) + '\n'
+ENV = CLEAN_PROVIDERS
+if INCLUDE:
+    ENV += f'source {INCLUDE}\n'
+ENV += f'export CERT_FILE={BUNDLE or "/etc/ssl/certs/ca-certificates.crt"} CERT_PATH={CA or "/etc/ssl/certs"}/\n'
+for group, source in [('file_variables', 'CERT_FILE'), ('directory_variables', 'CERT_PATH')]:
+    for key in variables(TLS[group]):
+        ENV += f'export {key}="${source}"\n'
+ENV += 'export PATH="$HOME/.local/bin:$PATH" GIT_TERMINAL_PROMPT=0\n'
+BOOT = ENV + ''.join(f'{k.upper()}_VERSION={TOOLS[k]}\n' for k in ('pi', 'node', 'npm'))
+# Run the kit bootstrap only after network policy and certificate checks.
+BOOT += 'source "$HOME/.pi-sbx/bootstrap.sh"\n'
+
+
+def release_tools(name, local_github, guest):
+    arch = sbx('exec', name, 'uname', '-m', capture=True).decode().strip()
+    require(arch in ('aarch64', 'x86_64'), 'Unsupported guest architecture')
+    fd = TOOLS['fd']['version']
+    assets = [('fd', f'sharkdp/fd/releases/download/v{fd}/fd-v{fd}-{arch}-unknown-linux-musl.tar.gz',
+               TOOLS['fd'][arch])]
+    if local_github:
+        cpu = 'arm64' if arch == 'aarch64' else arch
+        gh = TOOLS['github-mcp-server']
+        assets.append(('github-mcp-server', f"github/github-mcp-server/releases/download/v{gh['version']}/github-mcp-server_Linux_{cpu}.tar.gz",
+                       gh[arch]))
+    for binary, path, digest in assets:
+        # Host fetches only pinned public artifacts. Never extract paths onto the host.
+        archive = subprocess.check_output(['/usr/bin/curl', '-qfsSL', '--proto', '=https', '--max-time', '90',
+                                           *(['--cacert', str(BUNDLE)] if BUNDLE else []),
+                                           'https://github.com/' + path], cwd='/')
+        require(hashlib.sha256(archive).hexdigest() == digest, f'Bad checksum: {binary}')
+        with tarfile.open(fileobj=io.BytesIO(archive), mode='r:gz') as tar:
+            matches = [m for m in tar if m.isfile() and Path(m.name).name == binary]
+            require(len(matches) == 1, f'Unexpected release layout: {binary}')
+            guest(f'mkdir -p "$HOME/.local/bin"; cat > "$HOME/.local/bin/{binary}"; chmod 755 "$HOME/.local/bin/{binary}"',
+                  tar.extractfile(matches[0]).read())
+
+
+def attach_copilot(name, placeholder):
+    # The daemon runs the host CLI outside the workspace. Only the substitute
+    # value is passed into the guest, not the command output or OAuth cache.
+    resolver = shlex.join([str(HOST_PI), 'auth', 'print-bearer-token', '--provider',
+                           'github-copilot', '--min-expiry', '5m'])
+    sbx('secret', 'set-custom', '--sandbox', name, '--host', COPILOT,
+        '--placeholder', placeholder, '--command', resolver, '--refresh', '3m', capture=True)
+
+
+def scope_copilot(settings, catalog, installed):
+    patterns = settings['enabledModels']
+    ids = []
+    for item in catalog['data']:
+        caps = item.get('capabilities', {})
+        mid = item.get('id', '')
+        if (not item.get('model_picker_enabled') or (item.get('policy') or {}).get('state') == 'disabled'
+                or caps.get('type') != 'chat' or caps.get('supports', {}).get('tool_calls') is False
+                or mid not in installed or not re.fullmatch(r'[A-Za-z0-9._-]+', mid)):
+            continue
+        if any(fnmatch.fnmatchcase('github-copilot/' + mid, pattern) for pattern in patterns):
+            ids.append(mid)
+    require(ids, 'No matching Copilot chat models. Check your host Pi login and config/providers.yaml.')
+    settings['enabledModels'] = ['github-copilot/' + mid for mid in ids]
+    preferred = PROVIDERS['preferred_model']
+    settings['defaultModel'] = preferred if preferred in ids else ids[0]
+    return ids
+
+
+def configure_copilot(name, settings):
+    def run(script):
+        return sbx('exec', '-w', '/', name, 'bash', '-ec', ENV + script, capture=True)
+    # Query the account catalog through sbx, not the unfiltered API-key catalog.
+    catalog = json.loads(run('''curl -qfsS --max-time 20 -H "Authorization: Bearer $COPILOT_GITHUB_TOKEN" \\
+        -H 'Editor-Version: vscode/1.107.0' -H 'Editor-Plugin-Version: copilot-chat/0.35.0' \\
+        -H 'X-GitHub-Api-Version: 2026-06-01' -H 'Copilot-Integration-Id: vscode-chat' \\
+        https://''' + COPILOT + '/models'))
+    listing = run('pi --list-models github-copilot').decode()
+    installed = {line.split()[1] for line in listing.splitlines() if line.startswith('github-copilot ')}
+    ids = scope_copilot(settings, catalog, installed)
+    sbx('exec', '-i', '-w', '/', name, 'bash', '-ec', 'umask 077; cat > "$HOME/.pi/agent/settings.json"',
+        data=json.dumps(settings).encode())
+    print(f"Copilot: {len(ids)} models, default {settings['defaultModel']}. Use /model to switch.", flush=True)
+    return ids
+
+
+def create_sandbox(name, mount, copilot, refs):
+    # set-custom updates the proxy, not the environment inherited by sbx exec.
+    placeholders = {k: 'pi-proxy-' + secrets.token_hex(24) for k in refs}
+    env = ['--env', 'COPILOT_GITHUB_TOKEN=' + copilot]
+    for k, value in placeholders.items():
+        env.extend(['--env', 'SBX_' + k.upper() + '=' + value])
+    kits = ['--kit', str(ROOT / 'kits/pi.zip')]
+    if 'new_relic' in refs:
+        kits.extend(['--kit', str(ROOT / 'kits/new-relic.zip')])
+        region = 'eu' if APIS['new_relic'] == 'api.eu.newrelic.com' else 'us'
+        env.extend(['--env', 'PI_SBX_NR_REGION=' + region])
+    sbx('create', 'shell', '--name', name, '--skills', FS['shared_skills'], *kits, *env, mount)
+    return placeholders
+
+
+def provision(name, refs, placeholders, files, cert, inc):
+    if 'github' in refs:
+        sbx('secret', 'set', 'github', '--sandbox', name, '--ref', refs['github'])
+    for k, ref in refs.items():
+        sbx('secret', 'set-custom', '--sandbox', name, '--env', 'SBX_' + k.upper(),
+            '--host', SECRET_HOSTS[k], '--placeholder', placeholders[k], '--ref', ref, capture=True)
+    # Start the guest only after attaching policy and placeholder sources.
+    def guest(script, data=None, root=False):
+        user = ['-u', 'root'] if root else []
+        sbx('exec', '-i', *user, '-w', '/', name, 'bash', '-ec', script, data=data)
+    for k, value in placeholders.items():
+        guest('test "${SBX_' + k.upper() + ':-}" = ' + shlex.quote(value) +
+              ' || { echo "Unexpected sbx placeholder for ' + k + '" >&2; exit 1; }')
+    if BUNDLE:
+        guest(f'mkdir -p {CA}; ' + '{ cat; echo; cat /etc/ssl/certs/ca-certificates.crt; } > ' + str(BUNDLE), cert, True)
+        if INCLUDE:
+            guest(f'cat > {INCLUDE}', inc, True)
+    guest(ENV + '''
+if curl -sS --max-time 10 https://example.com/ -o /dev/null -w '%{http_code}' 2>/dev/null | grep -Eq '^[23]'; then
+    echo 'Unexpected external connectivity; refusing to start' >&2
+    exit 1
+fi
+''')
+    release_tools(name, 'github' in SERVERS and 'github' not in refs, guest)
+    guest(BOOT)
+    if 'new_relic' in refs:
+        # sbx installs kit home files as 0644, including executable scripts.
+        guest(ENV + 'test -s "$HOME/.pi/agent/skills/new-relic/SKILL.md"; '
+              'chmod 700 "$HOME/.local/bin/nr"; nr --help >/dev/null')
+    # A fresh sbx exec inherits the original sbx environment rather than ENV.
+    guest('''cd "$HOME/.local/bin"
+mv pi pi-real
+cat > pi
+chmod 755 pi''', ('#!/bin/sh\n' + CLEAN_PROVIDERS + 'exec "$HOME/.local/bin/pi-real" "$@"\n').encode())
+    for filename, content in files.items():
+        guest('umask 077; cat > "$HOME/.pi/agent/' + filename + '"', json.dumps(content).encode())
+    for key in ('user.name', 'user.email'):
+        p = subprocess.run(['git', 'config', '--global', '--get', key], cwd='/', stdout=subprocess.PIPE, check=False)
+        if p.returncode == 0:
+            guest('git config --global ' + key + ' "$(cat)"', p.stdout)
+    guest(ENV + 'curl -fsS --max-time 15 https://registry.npmjs.org/-/ping >/dev/null')
+
+
+def host_checks():
+    cert = BUNDLE.read_bytes() if BUNDLE else None
+    inc = INCLUDE.read_bytes() if INCLUDE else None
+    if BUNDLE:
+        require(b'BEGIN CERTIFICATE' in cert and b'PRIVATE KEY' not in cert, 'Expected public CA certificates')
+    for key in ('no_proxy.sandbox', 'no_proxy', 'clipboard.imagePaste'):
+        setting = json.loads(sbx('settings', 'get', key, '--json', capture=True))
+        require(setting['value'] in (False, '', 'false'), f'Disable {key} before running')
+    services = set(sbx('secret', 'ls', '--global', '--quiet', capture=True).decode().split())
+    require(services <= set(SECRETS['allowed_global_services']), 'Unexpected global sbx secrets. Review sbx secret ls --global --quiet.')
+    require(HOST_PI.is_file() and subprocess.run([str(HOST_PI), 'auth', 'check', '--provider', 'github-copilot'],
+            cwd='/', stdout=subprocess.DEVNULL).returncode == 0, 'Run /login github-copilot in host Pi first.')
+    return services, cert, inc
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--oauth-host', action='append', default=[], help='additional trusted SSO hostname (HTTPS only)')
+    args = parser.parse_args()
+    path = workspace(Path.cwd())
+    refs = references(SECRETS['references'], os.environ)
+    hosts = HOSTS.union(hostname(host) for host in args.oauth_host)
+    hosts.update(APIS[k] for k in refs if k in APIS)
+    files = config(AGENT, refs)
+    require(sys.stdin.isatty() and sys.stdout.isatty(), 'Interactive terminal required')
+    services, cert, inc = host_checks()
+    mount = path + (':ro' if FS['read_only'] else '')
+    print('Workspace:', mount, flush=True)
+    if refs:
+        print('1Password services:', ', '.join(refs), flush=True)
+    if 'github' in SERVERS and 'github' not in refs and 'github' not in services:
+        print('GitHub MCP requires the sbx GitHub service or OP_GITHUB_REF.', flush=True)
+    placeholder = 'pi-proxy-' + secrets.token_hex(24)
+    name = 'pi-' + secrets.token_hex(6)
+    print('Disposable sandbox:', name, flush=True)
+    placeholders = create_sandbox(name, mount, placeholder, refs)
+    try:
+        network(name, hosts)
+        attach_copilot(name, placeholder)
+        provision(name, refs, placeholders, files, cert, inc)
+        configure_copilot(name, files['settings.json'])
+        sbx('exec', '-it', '-w', path, name, 'bash', '-ec', ENV + 'exec pi --no-approve')
+    finally:
+        sbx('rm', '--force', name)
+
+
+if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except subprocess.CalledProcessError as e:
+        sys.exit(f'{e.cmd[0]} {e.cmd[1]} failed ({e.returncode}); see diagnostic above')
+    except (OSError, ValueError, KeyError, RuntimeError) as e:
+        sys.exit(str(e))

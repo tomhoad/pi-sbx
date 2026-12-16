@@ -1,0 +1,12 @@
+pi: '1.1.0'
+node: '22.22.0'
+npm: '10.9.4'
+# Update each version together with both upstream Linux archive checksums.
+fd:
+  version: '10.5.2'
+  aarch64: 63ea52cb31586e6d98efa2f06d73d542f16c7d0c4af0f07b579aaf9714cf907a
+  x86_64: 7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694
+github-mcp-server:
+  version: '2.3.0'
+  aarch64: 6f79d97406ab6ac5a19f418f25ad5eca2a739f8d651d3b59595cbb90c0b8b648
+  x86_64: c420926e6a59bf29b18eb80c36f0f48fafb733c3c008bb1d487c294f4d3c6fd7

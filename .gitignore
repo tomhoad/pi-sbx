@@ -1,0 +1,33 @@
+# Local settings, agent state and credentials
+.env
+.env.*
+!.env.example
+/config/local/
+/config/*.local.yaml
+/.pi/
+/.config/
+.auth/
+auth.json
+credentials.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.inc
+
+# Generated files and developer tools
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+dist/
+build/
+*.zip
+*.tar.gz
+*.log
+.idea/
+.vscode/
