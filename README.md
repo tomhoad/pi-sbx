@@ -6,7 +6,7 @@ Run Pi in a fresh sbx sandbox with access to your current project. **The sandbox
 
 You'll need Git, Make, Node.js 22+, uv, the standalone sbx CLI and host Pi signed in to GitHub Copilot. The defaults assume a Copilot Individual account and system certificate trust. See [host settings](#host-settings) for other accounts and private services.
 
-From a reviewed checkout, run:
+For a first time install, run:
 
 ```sh
 make install
@@ -24,7 +24,7 @@ pi-sbx
 
 Each launch creates and configures a new sandbox. Ask Pi to work on your project as usual. Use `/model` to switch Copilot models and `/mcp` to check connected services. Quit Pi to remove the sandbox.
 
-Use a dedicated checkout. Pi can read and change **everything in the current directory**, including ignored files, `.env` and `.git`. Keep credentials out of the project.
+Pi can read and change **everything in the current directory** but not outside, including ignored files, `.env` and `.git`. Keep credentials out of the project.
 
 ## Add a secret
 
