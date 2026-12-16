@@ -35,29 +35,11 @@ With the 1Password CLI and desktop integration enabled, **export a reference on 
 | `new_relic` | `OP_NEW_RELIC`           | `SBX_NEW_RELIC`              |
 | `github`    | `OP_GITHUB`              | `SBX_GITHUB`                 |
 
-Upgrading from the old naming? Rename host exports such as `OP_NEW_RELIC_REF` to `OP_NEW_RELIC` and run `make install` to update the launcher. The `_REF` names are no longer read; sandbox names and `secrets.yaml` service IDs are unchanged.
+### Example: Add a new API (e.g. Datadog)
 
-### Example: New Relic (already configured)
+By way of an example, here is how you would configure Datadog in the sandbox with an API key from the host.
 
-1. Save a New Relic **user API key** in 1Password. On the key field, choose **Copy Secret Reference**.
-2. **On the host**, export the copied `op://` reference, never the key itself. Launch Pi from the same terminal. No reinstall is needed.
-
-   ```sh
-   export OP_NEW_RELIC='op://Employee/New Relic API Key/credential'
-   pi-sbx
-   ```
-
-3. **In Pi**, enter `!nr accounts`. The helper adds the header for you. To make the same NerdGraph request directly, enter:
-
-   ```text
-   !curl -fsS https://api.newrelic.com/graphql -H "API-Key: $SBX_NEW_RELIC" -H 'Content-Type: application/json' --data '{"query":"{ actor { accounts { id name } } }"}'
-   ```
-
-The sbx proxy replaces the placeholder in the outgoing header only for the configured hostname. Git and MCP handle authentication automatically when configured. For New Relic EU, set `new_relic: api.eu.newrelic.com` in your [host settings](#host-settings) and use that hostname in direct calls.
-
-### Example: Add a new API (Datadog)
-
-For a machine-only integration, copy `config/apis.yaml` into [your host settings](#host-settings). Add `datadog` under the existing `services` key, keeping the other entries:
+Copy `config/apis.yaml` into [your host settings](#host-settings). Add `datadog` under the existing `services` key, keeping the other entries:
 
 ```yaml
 services:
@@ -79,6 +61,24 @@ pi-sbx
 ```
 
 No new kit, code or reinstall is needed for a host override. To disable this example, run `unset OP_DATADOG` on the host before the next launch.
+
+### Example: New Relic (already configured)
+
+1. Save a New Relic **user API key** in 1Password. On the key field, choose **Copy Secret Reference**.
+2. **On the host**, export the copied `op://` reference, never the key itself. Launch Pi from the same terminal. No reinstall is needed.
+
+   ```sh
+   export OP_NEW_RELIC='op://Employee/New Relic API Key/credential'
+   pi-sbx
+   ```
+
+3. **In Pi**, enter `!nr accounts`. The helper adds the header for you. To make the same NerdGraph request directly, enter:
+
+   ```text
+   !curl -fsS https://api.newrelic.com/graphql -H "API-Key: $SBX_NEW_RELIC" -H 'Content-Type: application/json' --data '{"query":"{ actor { accounts { id name } } }"}'
+   ```
+
+The sbx proxy replaces the placeholder in the outgoing header only for the configured hostname. Git and MCP handle authentication automatically when configured. For New Relic EU, set `new_relic: api.eu.newrelic.com` in your [host settings](#host-settings) and use that hostname in direct calls.
 
 ## Host settings
 
